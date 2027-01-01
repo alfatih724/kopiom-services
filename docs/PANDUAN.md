@@ -36,6 +36,27 @@ Urutan diatur dengan tombol panah. Yang dinonaktifkan hilang dari menu pelanggan
 3. Pastikan nama merchant dan NMID yang muncul milik toko.
 4. Coba bayar satu pesanan bernilai kecil, lalu pastikan uangnya masuk.
 
+## Login admin dengan Google
+
+Hanya email yang terdaftar di halaman **Akun** yang bisa masuk. Akun Google lain ditolak, dan tidak ada akun yang dibuat otomatis.
+
+1. Di halaman **Akun**, daftarkan email Google tiap orang: pemilik dan kasir. Pakai Gmail atau Google Workspace. Pastikan emailmu sendiri terdaftar sebagai pemilik sebelum lanjut.
+2. Buka [Google Cloud Console](https://console.cloud.google.com/), buat project, lalu isi **OAuth consent screen**: tipe External, nama "Kopi Om", lalu publikasikan. Tidak perlu scope tambahan.
+3. Buka **Credentials**, **Create credentials**, **OAuth client ID**, tipe **Web application**.
+4. Di **Authorized JavaScript origins**, isi alamat situs, misalnya `https://kopiom.example`. Untuk uji lokal, tambahkan `http://localhost` dan `http://localhost:5173`. Redirect URI dikosongkan.
+5. Salin **Client ID** ke `GOOGLE_CLIENT_ID` di `.env`. Client secret tidak dipakai.
+6. Jalankan `docker compose up -d`, atau jalankan ulang `npm run dev` di lokal (isi di `backend/.env`).
+
+Begitu Client ID terisi, login kata sandi mati. Selama masa peralihan, keduanya bisa dinyalakan dengan `ADMIN_PASSWORD_LOGIN=true`.
+
+Mengeluarkan seseorang: matikan "Boleh masuk" di halaman **Akun**. Ia langsung keluar dari semua perangkat.
+
+Kalau tidak ada yang bisa masuk, daftarkan pemilik dari server:
+
+```powershell
+docker compose run --rm --no-deps api admin:owner nama@gmail.com
+```
+
 ## Mengaktifkan Cloudflare Turnstile
 
 Pemeriksaan bot dasar selalu aktif. Kalau masih ada pesanan palsu, tambahkan Turnstile:

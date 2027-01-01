@@ -24,6 +24,8 @@ Route::middleware('throttle:20,1,orders')->group(function () {
 Route::post('payments/webhook', PaymentWebhookController::class);
 
 Route::prefix('admin')->group(function () {
+    Route::get('login', [Admin\AuthController::class, 'options'])->middleware('throttle:120,1');
+    Route::post('login/google', [Admin\AuthController::class, 'google'])->middleware('throttle:20,1,google');
     Route::post('login', [Admin\AuthController::class, 'login'])->middleware('throttle:login');
 
     Route::middleware(['auth:sanctum', FlushStoreCache::class])->group(function () {

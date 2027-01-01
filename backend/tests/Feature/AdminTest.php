@@ -11,7 +11,10 @@ use App\Models\Subcategory;
 use App\Models\User;
 use App\Services\QrisService;
 use Database\Seeders\DatabaseSeeder;
+use Firebase\JWT\JWT;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Http;
 use Laravel\Sanctum\Sanctum;
 use QrisDinamis\Qris;
@@ -212,6 +215,56 @@ class AdminTest extends TestCase
             ->assertJsonPath('found', 2)->assertJsonPath('top.0.qty', 2);
         $day('2027-01-11', '&q='.strtolower($paid->code))->assertJsonPath('found', 1);
         $day('2027-01-11', '&status=pending_payment&q=budi')->assertJsonPath('found', 1);
+    }
+
+    public function test_google_login_only_opens_registered_accounts(): void
+    {
+        config(['kopiom.google.client_id' => 'situs-kopiom']);
+        $conf = tempnam(sys_get_temp_dir(), 'ssl');
+        file_put_contents($conf, "[req]\ndistinguished_name=dn\n[dn]\n");
+        $make = function () use ($conf) {
+            $key = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA, 'config' => $conf]);
+            openssl_pkey_export($key, $pem, null, ['config' => $conf]);
+
+            return [$pem, openssl_pkey_get_details($key)['rsa']];
+        };
+        [$pem, $rsa] = $make();
+        [$foreign] = $make();
+        $b64 = fn (string $s) => rtrim(strtr(base64_encode($s), '+/', '-_'), '=');
+        Http::swap(new Factory);
+        Http::fake(['www.googleapis.com/*' => Http::response(['keys' => [['kty' => 'RSA', 'alg' => 'RS256', 'use' => 'sig', 'kid' => 'k1', 'n' => $b64($rsa['n']), 'e' => $b64($rsa['e'])]]]), '*' => Http::response()]);
+        $token = fn (array $claims = [], ?string $key = null) => JWT::encode([
+            'iss' => 'https://accounts.google.com', 'aud' => 'situs-kopiom', 'sub' => '111', 'email' => 'Sari.Kopi@gmail.com',
+            'email_verified' => true, 'iat' => time(), 'exp' => time() + 3600, ...$claims,
+        ], $key ?? $pem, 'RS256', 'k1');
+        $login = fn (string $credential) => $this->withoutMiddleware(ThrottleRequests::class)
+            ->postJson('/api/admin/login/google', ['credential' => $credential]);
+
+        $login($token())->assertJsonValidationErrors('credential'); // belum didaftarkan
+        $this->assertSame(1, User::count());
+
+        $id = $this->postJson('/api/admin/users', ['name' => 'Sari', 'email' => 'sari.kopi@gmail.com', 'role' => 'owner', 'is_active' => true])->assertCreated()->json('id');
+        foreach ([['aud' => 'situs-lain'], ['iss' => 'https://palsu.test'], ['exp' => time() - 60], ['email_verified' => false], ['email' => 'sari@domain.test']] as $wrong) {
+            $login($token($wrong))->assertJsonValidationErrors('credential');
+        }
+        $login($token([], $foreign))->assertJsonValidationErrors('credential');
+        $login('bukan-token')->assertJsonValidationErrors('credential');
+
+        $bearer = $login($token())->assertOk()->json('token');
+        $login($token(['sub' => '222']))->assertJsonValidationErrors('credential');               // email sama, orang lain
+        $login($token(['email' => 'ganti@gmail.com']))->assertOk();                               // orang sama, email berganti
+        $this->assertNotEmpty($bearer);
+
+        // Kata sandi mati, dan QRIS dikonfirmasi lewat Google milik orang yang sedang masuk.
+        $this->getJson('/api/admin/login')->assertExactJson(['google_client_id' => 'situs-kopiom', 'password' => false]);
+        $this->postJson('/api/admin/login', ['email' => $this->owner->email, 'password' => 'kata-sandi-uji'])->assertForbidden();
+        $this->putJson('/api/admin/settings/qris', ['payload' => 'x', 'password' => 'kata-sandi-uji'])->assertJsonValidationErrors('password');
+        $this->putJson('/api/admin/settings/qris', ['payload' => 'x', 'credential' => $token()])->assertJsonValidationErrors('credential');
+        Sanctum::actingAs(User::find($id));
+        $this->putJson('/api/admin/settings/qris', ['payload' => 'x', 'credential' => $token()])->assertJsonValidationErrors('payload');
+
+        User::find($id)->update(['is_active' => false]);
+        $login($token())->assertJsonValidationErrors('credential');
     }
 
     public function test_menu_is_cached_and_refreshed_by_admin_changes(): void

@@ -41,6 +41,7 @@ Isi awal master dipilih dari daftar menu, dan semuanya bisa diubah di admin:
 - Pesan WhatsApp otomatis. Saat ini admin menekan tombol, lalu mengirim pesannya sendiri dari WhatsApp.
 - Pengembalian uang. Dilakukan manual di luar aplikasi.
 - Unggah foto produk. Menu tampil sebagai cup 3D.
+- Login Google dengan Client ID asli. Pemeriksaan tokennya sudah dites, tetapi belum pernah dicoba dengan akun sungguhan.
 - Uji di HP fisik dan di server.
 - Cadangan otomatis database. `.env` dan data pesanan sengaja tidak masuk Git.
 
@@ -56,7 +57,8 @@ Isi awal master dipilih dari daftar menu, dan semuanya bisa diubah di admin:
 | Papan pesanan tidak menampilkan kode ambil | Kasir harus menanyakannya ke kurir, supaya kopi tidak salah serah. Kodenya tetap ada di halaman pelanggan yang dikirim lewat WhatsApp |
 | Nama dan harga pilihan disalin ke pesanan | Mengubah master tidak mengubah pesanan lama |
 | Menu yang pernah dipesan tidak bisa dihapus | Disembunyikan saja, supaya riwayat tetap utuh |
-| Mengganti QRIS meminta kata sandi lagi | QRIS menentukan ke mana uang pelanggan masuk |
+| Login Google dikunci ke ID Google, bukan hanya email | Email yang berpindah tangan tidak ikut membawa akses admin |
+| Mengganti QRIS meminta konfirmasi lagi (kata sandi atau Google) | QRIS menentukan ke mana uang pelanggan masuk |
 
 ## Disembunyikan
 

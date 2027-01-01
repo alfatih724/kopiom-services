@@ -68,7 +68,9 @@ Kasir, dengan `Authorization: Bearer <token>` dari login. Token berlaku 16 jam.
 
 | Metode | Alamat | Kegunaan | Peran |
 | --- | --- | --- | --- |
-| POST | `/api/admin/login`, `/logout` | Masuk (5 percobaan per menit) dan keluar | |
+| GET | `/api/admin/login` | Cara masuk yang tersedia | |
+| POST | `/api/admin/login/google` | Masuk dengan Google, khusus akun terdaftar | |
+| POST | `/api/admin/login`, `/logout` | Masuk dengan kata sandi (bila masih aktif) dan keluar | |
 | GET | `/api/admin/me` | Akun yang sedang masuk | Semua |
 | PUT | `/api/admin/password` | Ganti kata sandi sendiri | Semua |
 | GET | `/api/admin/orders` | Pesanan aktif, 20 terakhir selesai, uang tak cocok | Semua |

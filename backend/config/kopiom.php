@@ -19,6 +19,12 @@ return [
         'webhook_secret' => env('PAYMENT_WEBHOOK_SECRET', ''),
     ],
 
+    // Login admin dengan Google. Kosong = login memakai kata sandi.
+    'google' => [
+        'client_id' => env('GOOGLE_CLIENT_ID', ''),
+        'keep_password' => (bool) env('ADMIN_PASSWORD_LOGIN', false),
+    ],
+
     // Cloudflare Turnstile. Kosong = tidak dipakai; pemeriksaan bot lainnya tetap aktif.
     'turnstile' => [
         'site_key' => env('TURNSTILE_SITE_KEY', ''),

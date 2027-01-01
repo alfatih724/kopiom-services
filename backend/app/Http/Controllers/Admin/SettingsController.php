@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Services\GoogleLogin;
 use App\Services\QrisService;
 use App\Services\StoreSettings;
 use Illuminate\Http\Request;
@@ -39,10 +40,17 @@ class SettingsController extends Controller
         return $this->show();
     }
 
-    /** QRIS menentukan ke mana uang pelanggan pergi, jadi kata sandi diminta lagi. */
-    public function updateQris(Request $request): array
+    /** QRIS menentukan ke mana uang pelanggan pergi, jadi identitas diminta lagi: kata sandi atau Google. */
+    public function updateQris(Request $request, GoogleLogin $google): array
     {
-        $data = $request->validate(['payload' => ['required', 'string', 'max:600'], 'password' => ['required', 'current_password:sanctum']]);
+        $data = $request->validate([
+            'payload' => ['required', 'string', 'max:600'],
+            'credential' => ['nullable', 'string', 'max:4096'],
+            'password' => $google->passwordAllowed() ? ['required_without:credential', 'nullable', 'current_password:sanctum'] : ['prohibited'],
+        ]);
+        if (empty($data['password']) && ! $request->user()->is($google->user((string) ($data['credential'] ?? '')))) {
+            throw ValidationException::withMessages(['credential' => 'Konfirmasi dengan akun Google yang sedang kamu pakai masuk.']);
+        }
         $payload = trim($data['payload']);
         try {
             $merchant = Qris::parse($payload);

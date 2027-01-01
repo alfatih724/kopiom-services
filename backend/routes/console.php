@@ -2,6 +2,7 @@
 
 use App\Enums\OrderStatus;
 use App\Models\Order;
+use App\Models\User;
 use App\Services\OrderService;
 use App\Services\QrisService;
 use Illuminate\Support\Facades\Artisan;
@@ -32,3 +33,8 @@ Artisan::command('qris:check', function (QrisService $qris) {
 
     return 0;
 })->purpose('Periksa QRIS statis toko dan tampilkan pemiliknya');
+
+Artisan::command('admin:owner {email}', function (string $email) {
+    $user = User::updateOrCreate(['email' => mb_strtolower($email)], ['role' => 'owner', 'is_active' => true, 'google_sub' => null, 'name' => 'Pemilik']);
+    $this->info("{$email} sekarang pemilik dan bisa masuk dengan Google.");
+})->purpose('Daftarkan email sebagai pemilik, misalnya saat tidak ada yang bisa masuk');
