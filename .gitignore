@@ -1,0 +1,6 @@
+node_modules/
+.env
+*.exe
+
+# Repo terpisah: github.com/alfatih724/kopiom-apps
+/frontend/
