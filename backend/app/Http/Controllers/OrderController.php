@@ -6,18 +6,24 @@ use App\Enums\OrderStatus;
 use App\Exceptions\OrderException;
 use App\Http\Resources\OrderResource;
 use App\Models\Order;
+use App\Services\OrderGuard;
 use App\Services\OrderService;
 use App\Services\Realtime;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\In;
+use Illuminate\Validation\Rules\Exists;
 
 class OrderController extends Controller
 {
     public function __construct(private OrderService $orders) {}
 
-    public function store(Request $request): JsonResponse
+    public function guard(OrderGuard $guard): JsonResponse
+    {
+        return response()->json($guard->issue())->header('Cache-Control', 'no-store');
+    }
+
+    public function store(Request $request, OrderGuard $guard): JsonResponse
     {
         $data = $request->validate([
             'customer_name' => ['required', 'string', 'max:60'],
@@ -28,13 +34,14 @@ class OrderController extends Controller
             'items' => ['required', 'array', 'min:1', 'max:30'],
             'items.*.product_id' => ['required', 'integer'],
             'items.*.qty' => ['required', 'integer', 'between:1,50'],
-            'items.*.temp' => ['nullable', Rule::in(['ice', 'hot'])],
-            'items.*.addons' => ['nullable', 'array', 'max:5'],
-            'items.*.addons.*' => ['string', 'distinct'],
-            'items.*.sugar' => ['nullable', Rule::in(['normal', 'less', 'none'])],
+            'items.*.options' => ['nullable', 'array', 'max:20'],
+            'items.*.options.*' => ['integer', 'distinct'],
         ]);
 
-        return (new OrderResource($this->orders->place($data)))->response()->setStatusCode(201);
+        $data['customer_phone'] = preg_replace('/^(\+?62|0)/', '0', $data['customer_phone']);
+        $order = $guard->protect($request, $data['customer_phone'], fn () => $this->orders->place($data));
+
+        return (new OrderResource($order))->response()->setStatusCode(201);
     }
 
     public function show(Order $order): OrderResource
@@ -80,8 +87,8 @@ class OrderController extends Controller
         return new OrderResource($order);
     }
 
-    private function courierRule(): In
+    private function courierRule(): Exists
     {
-        return Rule::in(array_column(config('kopiom.couriers'), 'code'));
+        return Rule::exists('couriers', 'code')->where('is_active', true);
     }
 }

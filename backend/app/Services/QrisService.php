@@ -17,6 +17,8 @@ use RuntimeException;
  */
 class QrisService
 {
+    public function __construct(private StoreSettings $settings) {}
+
     public function isDemo(): bool
     {
         return $this->configured() === '';
@@ -35,7 +37,7 @@ class QrisService
 
     private function configured(): string
     {
-        return trim((string) config('kopiom.qris.static'));
+        return trim((string) $this->settings->get('qris_static'));
     }
 
     private function staticPayload(): string

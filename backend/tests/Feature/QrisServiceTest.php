@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Services\QrisService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use QrisDinamis\Exception\InvalidQrisException;
 use QrisDinamis\Qris;
 use RuntimeException;
@@ -10,6 +11,8 @@ use Tests\TestCase;
 
 class QrisServiceTest extends TestCase
 {
+    use RefreshDatabase;
+
     protected function setUp(): void
     {
         parent::setUp();

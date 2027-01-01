@@ -4,47 +4,45 @@ Terakhir diperbarui: 1 Januari 2027. Aplikasi berjalan lengkap di komputer lokal
 
 ## Masih ditunggu dari Kopi Om
 
-Tiga hal ini harus ada sebelum dibuka untuk umum:
+Semuanya diisi di admin, menu **Toko dan QRIS**:
 
-| Yang dibutuhkan | Diisi di | Selama kosong |
-| --- | --- | --- |
-| Teks QRIS statis toko | `QRIS_STATIC` | Memakai QRIS demo yang tidak bisa dibayar |
-| Alamat toko (titik jemput kurir) | `STORE_ADDRESS`, `STORE_MAPS_URL` | Pelanggan diarahkan bertanya lewat WhatsApp |
-| Jam buka | `STORE_HOURS` | Tidak ditampilkan |
-
-Semuanya di `backend/.env`. Kata sandi kasir juga wajib diganti.
+| Yang dibutuhkan | Selama kosong |
+| --- | --- |
+| QRIS statis toko | Memakai QRIS demo yang tidak bisa dibayar; di production pesanan ditolak |
+| Alamat dan link peta (titik jemput kurir) | Pelanggan diarahkan bertanya lewat WhatsApp |
+| Jam buka | Tidak ditampilkan |
 
 ## Perlu dikonfirmasi
 
-Ini dipilih berdasarkan daftar menu dan foto, belum dipastikan:
+Isi awal master dipilih dari daftar menu, dan semuanya bisa diubah di admin:
 
-1. **Oat milk "+2k/+3k/+10k"** diartikan sebagai cup Rp2.000, botol 250 ml Rp3.000, botol 1 liter Rp10.000.
-2. **Extra shot** hanya ditawarkan untuk minuman kopi dalam cup.
-3. **Varian Es Teh** dikeluarkan karena tidak ada di menu terbaru.
-4. **Pilihan panas dan tingkat gula** dimatikan karena tidak tertulis di menu. Sistemnya sudah mendukung (`temps` dan `has_sugar` di seeder).
-5. **Dirty Hazelnut Choco botol** belum dijual karena di menu masih "Soon".
-6. **Logo di cup 3D** berwarna emas untuk Americano, Dirty Hazelnut Choco, dan Cheese Matcha Latte; cokelat tua untuk yang lain supaya terbaca.
+1. **Level gula** (Normal, Less, No sugar) dipasang di semua menu, termasuk botol.
+2. **Es** (Normal, Split, No ice) hanya dipasang di cup.
+3. **Oat milk** Rp2.000 untuk cup, Rp3.000 untuk botol 250 ml, Rp10.000 untuk botol 1 liter.
+4. **Extra shot** Rp4.000 hanya untuk kopi cup.
+5. **Varian Es Teh** tidak dimasukkan karena tidak ada di menu terbaru. **Dirty Hazelnut Choco botol** juga belum, karena masih "Soon".
 
 ## Sudah jadi
 
-- **Beranda:** pemilih minuman dengan cup 3D, profil, enam poster varian, animasi 2D alur pemesanan, kontak.
-- **Pemesanan:** 11 minuman cup dan 8 botol, extra shot dan oat milk, keranjang, checkout.
-- **Pembayaran:** QRIS dinamis dengan nominal unik dan batas waktu 30 menit.
-- **Kurir:** pilihan GoSend, GrabExpress, Maxim, Lalamove, kurir lain, atau ambil sendiri. Ada teks siap salin, kode ambil, data driver, dan link tracking.
-- **Kasir:** konfirmasi uang masuk, antrean, serah terima dengan kode ambil, lacak kurir, harga dan stok.
-- **Status langsung** di halaman pelanggan dan kasir.
-- **Tampilan HP** dicek di lebar 375 px.
+- **Beranda:** pemilih minuman dengan cup 3D, profil, poster varian, animasi 2D alur pemesanan, kontak.
+- **Pemesanan:** menu per kategori dan sub kategori, sub item per menu, keranjang, checkout.
+- **Pembayaran:** QRIS dinamis dengan nominal unik dan batas waktu.
+- **Kurir:** dipesan pelanggan sendiri, dengan teks siap salin, kode ambil, data driver, dan link tracking.
+- **Admin:** pesanan, produk dengan pratinjau 3D, kategori, sub kategori, sub item, kurir, riwayat penjualan, toko dan QRIS, akun.
+- **Kabar WhatsApp** di setiap status pesanan, dengan pesan yang sudah terisi.
+- **Peran:** pemilik mengatur semuanya; kasir hanya pesanan dan stok.
+- **Postgres dan Docker** untuk semua layanan.
 
 ## Belum ada atau belum dicoba
 
 - QRIS dengan merchant asli. Kode QR sudah diuji terbaca dan checksum-nya benar, tetapi belum pernah dibayar sungguhan.
 - Link tracking asli dari aplikasi kurir; yang diuji baru link contoh.
 - Konfirmasi pembayaran otomatis. Webhook-nya siap dan teruji, tetapi belum disambungkan ke penyedia pembayaran, jadi kasir mengonfirmasi manual.
-- Notifikasi WhatsApp atau email ke pelanggan. Pelanggan memantau dari halaman pesanannya.
-- Beberapa akun kasir dengan hak berbeda, laporan penjualan, dan pengembalian uang. Pengembalian dilakukan manual di luar aplikasi.
-- Mengubah nama menu, menambah menu, atau mengganti tampilan cup dari papan kasir. Saat ini lewat seeder.
+- Pesan WhatsApp otomatis. Saat ini admin menekan tombol, lalu mengirim pesannya sendiri dari WhatsApp.
+- Pengembalian uang. Dilakukan manual di luar aplikasi.
+- Unggah foto produk. Menu tampil sebagai cup 3D.
 - Uji di HP fisik dan di server.
-- Cadangan untuk `backend/.env` dan database. Keduanya sengaja tidak masuk Git.
+- Cadangan otomatis database. `.env` dan data pesanan sengaja tidak masuk Git.
 
 ## Keputusan yang sudah diambil
 
@@ -55,7 +53,10 @@ Ini dipilih berdasarkan daftar menu dan foto, belum dipastikan:
 | Potongan Rp1–99 per pesanan | Nominal jadi unik, uang masuk bisa dicocokkan, dan pelanggan tidak pernah membayar lebih |
 | Tidak ada integrasi API kurir | Pelanggan memesan dan membayar kurirnya sendiri |
 | Alamat pelanggan tidak diminta | Toko tidak membutuhkannya; pelanggan mengisinya di aplikasi kurir |
-| Kasir tidak melihat kode ambil | Kasir harus menanyakannya ke kurir, supaya kopi tidak salah serah |
+| Papan pesanan tidak menampilkan kode ambil | Kasir harus menanyakannya ke kurir, supaya kopi tidak salah serah. Kodenya tetap ada di halaman pelanggan yang dikirim lewat WhatsApp |
+| Nama dan harga pilihan disalin ke pesanan | Mengubah master tidak mengubah pesanan lama |
+| Menu yang pernah dipesan tidak bisa dihapus | Disembunyikan saja, supaya riwayat tetap utuh |
+| Mengganti QRIS meminta kata sandi lagi | QRIS menentukan ke mana uang pelanggan masuk |
 
 ## Disembunyikan
 

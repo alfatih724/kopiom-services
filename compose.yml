@@ -1,0 +1,85 @@
+# Production (Postgres sudah ada):   docker compose up -d --build
+# Lokal dengan Postgres sendiri:     docker compose --profile db up -d --build
+name: kopiom
+
+x-backend: &backend
+  build: ./backend
+  image: kopiom-api
+  env_file: .env
+  environment:
+    REALTIME_URL: http://realtime:8090
+  restart: unless-stopped
+
+services:
+  migrate:
+    <<: *backend
+    command: migrate
+    healthcheck:
+      disable: true
+    restart: on-failure:3
+    depends_on:
+      postgres:
+        condition: service_healthy
+        required: false
+
+  api:
+    <<: *backend
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://127.0.0.1:8000/up') === false ? 1 : 0);"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  scheduler:
+    <<: *backend
+    command: scheduler
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  realtime:
+    build: ./realtime
+    image: kopiom-realtime
+    environment:
+      REALTIME_SECRET: ${REALTIME_SECRET:?isi REALTIME_SECRET di .env}
+      FRONTEND_URL: ${FRONTEND_URL:-}
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    image: kopiom-web
+    ports:
+      - "${WEB_PORT:-8088}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+      realtime:
+        condition: service_started
+    restart: unless-stopped
+
+  postgres:
+    profiles: [db]
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${DB_DATABASE:-kopiom}
+      POSTGRES_USER: ${DB_USERNAME:-kopiom}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?isi DB_PASSWORD di .env}
+    ports:
+      - "127.0.0.1:${DB_LOCAL_PORT:-5433}:5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  postgres:

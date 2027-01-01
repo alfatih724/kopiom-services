@@ -16,16 +16,40 @@ Pelanggan membayar kopi dengan QRIS, lalu memesan dan membayar kurirnya sendiri.
 | `backend` | Laravel: menu, pesanan, QRIS, kasir, database | 8000 |
 | `realtime` | Go: koneksi langsung (SSE) untuk status pesanan | 8090 |
 
-## Menjalankan
+## Menjalankan dengan Docker
 
-Perlu PHP 8.3+, Composer, Go 1.25+, dan Node 20.19+. Dari folder ini:
+Salin `.env.example` ke `.env`, lalu isi `APP_KEY`, `DB_PASSWORD`, `REALTIME_SECRET`, `ADMIN_EMAIL`, dan `ADMIN_PASSWORD`.
+
+Komputer lokal, dengan Postgres bawaan:
+
+```powershell
+docker compose --profile db up -d --build
+```
+
+Production, dengan Postgres yang sudah ada (isi `DB_HOST` dan kawan-kawannya di `.env`):
+
+```powershell
+docker compose up -d --build
+```
+
+Situs terbuka di http://localhost:8088. Migrasi dan isi awal menu berjalan sendiri. Rincian server ada di [docs/PANDUAN.md](docs/PANDUAN.md).
+
+## Menjalankan untuk pengembangan
+
+Perlu PHP 8.3+, Composer, Go 1.25+, Node 20.19+, dan Docker untuk Postgres. Nyalakan database, cukup sekali:
+
+```powershell
+npm run db
+```
+
+Lalu semua layanan:
 
 ```powershell
 npm run dev
 ```
 
 - Website: http://localhost:5173
-- Kasir: http://localhost:5173/admin, dengan `ADMIN_EMAIL` dan `ADMIN_PASSWORD` dari `backend/.env`
+- Admin: http://localhost:5173/admin, dengan `ADMIN_EMAIL` dan `ADMIN_PASSWORD` dari `backend/.env`
 
 Semua tes:
 
@@ -48,13 +72,15 @@ Tanpa `frontend`, pakai `npm run dev:services` dan `npm run test:services`.
    ```
 
 2. Di folder `kopiom-services`, jalankan `npm run setup`.
-3. Salin `backend/.env.example` ke `backend/.env`, lalu isi `REALTIME_SECRET` dengan minimal 32 karakter acak.
-4. Di folder `backend`, jalankan `php artisan key:generate`, lalu `php artisan migrate --seed`.
+3. Salin `.env.example` ke `.env` dan isi `DB_PASSWORD`. Salin `backend/.env.example` ke `backend/.env`, pakai `DB_PASSWORD` yang sama, lalu isi `REALTIME_SECRET` dengan minimal 32 karakter acak.
+4. Jalankan `npm run db`, `npm run artisan key:generate`, lalu `npm run artisan -- migrate --seed`.
 
-### Perintah yang perlu hati-hati
+### Perintah artisan
 
-| Perintah (di `backend`) | Akibat |
+Pakai `npm run artisan -- <perintah>`. Skrip ini mengaktifkan driver Postgres bila belum aktif di PHP lokal, tanpa mengubah `php.ini`.
+
+| Perintah | Akibat |
 | --- | --- |
-| `php artisan migrate` | Aman. Hanya menambah perubahan struktur |
-| `php artisan db:seed` | Pesanan aman, tetapi **harga kembali ke daftar di seeder** |
-| `php artisan migrate:fresh` | **Menghapus semua data, termasuk pesanan** |
+| `migrate` | Aman. Menambah perubahan struktur |
+| `db:seed` | Aman. Hanya mengisi menu kalau master masih kosong |
+| `migrate:fresh` | **Menghapus semua data, termasuk pesanan** |

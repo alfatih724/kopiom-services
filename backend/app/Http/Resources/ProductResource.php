@@ -11,8 +11,12 @@ class ProductResource extends JsonResource
 {
     public function toArray(Request $request): array
     {
-        return $this->only([
-            'id', 'slug', 'name', 'description', 'category', 'price', 'temps', 'has_sugar', 'visual', 'addons', 'is_available',
-        ]);
+        return [
+            ...$this->only([
+                'id', 'slug', 'name', 'description', 'price', 'category_id', 'subcategory_id', 'is_available', 'is_active',
+            ]),
+            'visual' => [...$this->visual, 'vessel' => $this->category?->vessel ?? 'cup'],
+            'option_group_ids' => $this->optionGroups->pluck('id'),
+        ];
     }
 }

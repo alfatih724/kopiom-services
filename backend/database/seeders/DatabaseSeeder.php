@@ -2,27 +2,37 @@
 
 namespace Database\Seeders;
 
+use App\Models\Category;
+use App\Models\Courier;
+use App\Models\OptionGroup;
 use App\Models\Product;
+use App\Models\Subcategory;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use RuntimeException;
 
 class DatabaseSeeder extends Seeder
 {
-    private const EXTRA_SHOT = ['code' => 'extra_shot', 'name' => 'Extra shot', 'price' => 4000];
-
     private const MILK = '#FBF5EA';
 
     /**
-     * Menu dari frontend/assets/poster/daftar-menu-terbaru.webp. Menjalankan seeder lagi mengembalikan harga ke daftar ini.
+     * Isi awal dari assets/poster/daftar-menu-terbaru.webp. Hanya berjalan selama master masih
+     * kosong; setelah itu menu, harga, dan pilihan dikelola dari halaman admin dan tidak pernah
+     * ditimpa dari sini.
      *
-     * `visual` mengatur minuman 3D: lapisan dari dasar ke atas (jumlah height sekitar 0.9),
-     * `marble` seberapa bercampur, `streak` warna sirup di dinding cup, `topping`, dan
-     * `print` warna logo di cup: 'gelap' atau 'emas'.
+     * `visual` mengatur minuman 3D: lapisan dari dasar ke atas (jumlah height paling banyak 0.95),
+     * `marble` seberapa bercampur, `streak` sirup di dinding cup, `topping`, dan `print` warna logo.
      */
     public function run(): void
     {
         $this->admin();
+        if (Category::exists()) {
+            return;
+        }
+        $this->couriers();
+        [$cup, $bottle250, $bottle1000] = $this->categories();
+        [$coffee, $nonCoffee] = $this->subcategories();
+        $groups = $this->optionGroups();
 
         $sweet = 'Sweet Coffee Variant';
         $classic = 'Classic Coffee Variant';
@@ -55,22 +65,25 @@ class DatabaseSeeder extends Seeder
                 ['layers' => [['#5D6B22', .06], ['#F5F3E8', .4], ['#7E9A2E', .42]], 'marble' => .55, 'print' => 'emas']],
         ];
 
-        $slugs = [];
-        $save = function (array $row) use (&$slugs) {
-            $row['sort'] = count($slugs);
-            $slugs[] = $row['slug'];
-            Product::updateOrCreate(['slug' => $row['slug']], [...$row, 'temps' => [], 'has_sugar' => false]);
+        $position = 0;
+        $save = function (array $row, array $groupIds) use (&$position) {
+            // Produk dari versi sebelum ada master: harganya dipertahankan.
+            $product = Product::firstOrNew(['slug' => $row['slug']]);
+            $product->fill($product->exists ? collect($row)->only(['category_id', 'subcategory_id', 'visual'])->all() : $row);
+            $product->sort = $position++;
+            $product->save();
+            $product->optionGroups()->sync(array_filter($groupIds));
         };
 
-        foreach ($cups as [$category, $slug, $name, $price, $description, $word, $backdrop, $look]) {
-            $hasCoffee = in_array($category, [$sweet, $classic], true);
+        foreach ($cups as [$section, $slug, $name, $price, $description, $word, $backdrop, $look]) {
+            $isCoffee = $section !== $non;
             $save([
-                'slug' => $slug, 'name' => $name, 'description' => $description, 'category' => $category, 'price' => $price,
-                'visual' => $this->visual('cup', $word, $backdrop, $look),
-                'addons' => array_values(array_filter([
-                    $hasCoffee ? self::EXTRA_SHOT : null,
-                    str_contains($description, 'susu') ? $this->oatMilk(2000) : null,
-                ])),
+                'slug' => $slug, 'name' => $name, 'description' => $description, 'price' => $price,
+                'category_id' => $cup, 'subcategory_id' => $isCoffee ? $coffee : $nonCoffee,
+                'visual' => $this->visual($word, $backdrop, $look),
+            ], [
+                $groups['sugar'], $groups['ice'], $isCoffee ? $groups['shot'] : null,
+                str_contains($description, 'susu') ? $groups['oat-cup'] : null,
             ]);
         }
 
@@ -81,27 +94,76 @@ class DatabaseSeeder extends Seeder
             ['americano', 'Americano', 16000, 49000, '#A8582C', $americano, false],
             ['creamy-latte', 'Creamy Latte', 21000, 70000, '#D3A77C', $latte, true],
         ];
-        foreach ($bottles as [$slug, $name, $small, $large, $backdrop, $look, $milk]) {
-            foreach ([[250, $small, '250 ml', 3000], [1000, $large, '1 liter', 10000]] as [$ml, $price, $size, $oat]) {
+        foreach ([[250, '250 ml', $bottle250, 'oat-250'], [1000, '1 liter', $bottle1000, 'oat-1000']] as [$ml, $size, $category, $oat]) {
+            foreach ($bottles as [$slug, $name, $small, $large, $backdrop, $look, $milk]) {
                 $save([
                     'slug' => "{$slug}-botol-{$ml}", 'name' => "{$name} {$size}", 'description' => "Botol {$size}",
-                    'category' => 'Bottle Packaging', 'price' => $price,
-                    'visual' => $this->visual($ml === 250 ? 'botol-kecil' : 'botol', $size, $backdrop, $look),
-                    'addons' => $milk ? [$this->oatMilk($oat)] : [],
-                ]);
+                    'price' => $ml === 250 ? $small : $large, 'category_id' => $category, 'subcategory_id' => $coffee,
+                    'visual' => $this->visual($size, $backdrop, $look),
+                ], [$groups['sugar'], $milk ? $groups[$oat] : null]);
             }
         }
     }
 
-    private function oatMilk(int $price): array
+    private function couriers(): void
     {
-        return ['code' => 'oat_milk', 'name' => 'Ganti oat milk', 'price' => $price];
+        foreach ([
+            ['gosend', 'GoSend', 'Instant', 'https://www.gojek.com/gosend/'],
+            ['grabexpress', 'GrabExpress', 'Instant', 'https://www.grab.com/id/express/'],
+            ['maxim', 'Maxim', 'Delivery', 'https://id.taximaxim.com/'],
+            ['lalamove', 'Lalamove', 'Motor', 'https://www.lalamove.com/id/'],
+            ['lainnya', 'Kurir lain', 'Bebas', null],
+        ] as $i => [$code, $name, $service, $url]) {
+            Courier::create(['code' => $code, 'name' => $name, 'service' => $service, 'url' => $url, 'sort' => $i]);
+        }
     }
 
-    private function visual(string $vessel, string $word, string $backdrop, array $look): array
+    /** @return list<int> */
+    private function categories(): array
+    {
+        return array_map(
+            fn ($row, $i) => Category::create(['name' => $row[0], 'vessel' => $row[1], 'sort' => $i])->id,
+            $rows = [['Cup', 'cup'], ['Botol 250 ml', 'botol-kecil'], ['Botol 1 liter', 'botol']],
+            array_keys($rows),
+        );
+    }
+
+    /** @return list<int> */
+    private function subcategories(): array
     {
         return [
-            'vessel' => $vessel,
+            Subcategory::create(['name' => 'Kopi', 'sort' => 0])->id,
+            Subcategory::create(['name' => 'Non kopi', 'sort' => 1])->id,
+        ];
+    }
+
+    /** @return array<string, int> */
+    private function optionGroups(): array
+    {
+        $ids = [];
+        $rows = [
+            // kunci, nama, catatan, wajib, pilihan [nama, harga]; pilihan pertama jadi bawaan bila wajib
+            ['sugar', 'Level gula', null, true, [['Normal sugar', 0], ['Less sugar', 0], ['No sugar', 0]]],
+            ['ice', 'Es', null, true, [['Normal ice', 0], ['Split ice', 0], ['No ice', 0]]],
+            ['shot', 'Espresso', 'Kopi cup', false, [['Extra shot', 4000]]],
+            ['oat-cup', 'Susu', 'Cup', false, [['Ganti oat milk', 2000]]],
+            ['oat-250', 'Susu', 'Botol 250 ml', false, [['Ganti oat milk', 3000]]],
+            ['oat-1000', 'Susu', 'Botol 1 liter', false, [['Ganti oat milk', 10000]]],
+        ];
+        foreach ($rows as $sort => [$key, $name, $note, $required, $options]) {
+            $group = OptionGroup::create(['name' => $name, 'note' => $note, 'is_required' => $required, 'sort' => $sort]);
+            foreach ($options as $i => [$option, $price]) {
+                $group->options()->create(['name' => $option, 'price' => $price, 'sort' => $i, 'is_default' => $required && $i === 0]);
+            }
+            $ids[$key] = $group->id;
+        }
+
+        return $ids;
+    }
+
+    private function visual(string $word, string $backdrop, array $look): array
+    {
+        return [
             'word' => $word,
             'backdrop' => $backdrop,
             'layers' => array_map(fn ($l) => ['color' => $l[0], 'height' => $l[1]], $look['layers']),
@@ -122,6 +184,6 @@ class DatabaseSeeder extends Seeder
         if (app()->isProduction() && $password === 'kopiom-lokal') {
             throw new RuntimeException('Ganti ADMIN_PASSWORD sebelum seeding di production.');
         }
-        User::updateOrCreate(['email' => $email], ['name' => 'Kasir', 'password' => $password]);
+        User::firstOrCreate(['email' => $email], ['name' => 'Pemilik', 'password' => $password, 'role' => 'owner']);
     }
 }

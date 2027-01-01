@@ -8,6 +8,7 @@ use App\Models\Order;
 use App\Models\PaymentNotification;
 use App\Models\Product;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -18,13 +19,22 @@ class OrderService
 
     private const PLACE_ATTEMPTS = 5;
 
-    public function __construct(private QrisService $qris, private Realtime $realtime) {}
+    public function __construct(private QrisService $qris, private Realtime $realtime, private StoreSettings $settings) {}
+
+    public function paymentDeadline(): Carbon
+    {
+        return now()->addMinutes((int) $this->settings->get('payment_minutes'));
+    }
 
     /** @param array<string, mixed> $data data yang sudah divalidasi */
     public function place(array $data): Order
     {
-        if (! config('kopiom.store.accepting_orders')) {
+        if (! $this->settings->get('accepting_orders')) {
             throw new OrderException('Kopi Om sedang tidak menerima pesanan online.', 503);
+        }
+
+        if ($this->qris->isDemo() && app()->isProduction()) {
+            throw new OrderException('Pembayaran online Kopi Om belum siap. Pesan dulu lewat WhatsApp, ya.', 503);
         }
 
         $items = $this->priceItems($data['items']);
@@ -51,7 +61,7 @@ class OrderService
                         'qris_payload' => $this->qris->forAmount($total),
                         'status' => OrderStatus::PendingPayment,
                         'pickup_code' => str_pad((string) random_int(0, 9999), 4, '0', STR_PAD_LEFT),
-                        'expires_at' => now()->addMinutes(config('kopiom.order.payment_minutes')),
+                        'expires_at' => $this->paymentDeadline(),
                     ]);
                     $order->items()->createMany($items);
 
@@ -135,42 +145,65 @@ class OrderService
     }
 
     /**
-     * @param  list<array<string, mixed>>  $lines
+     * @param  list<array{product_id: int, qty: int, options?: list<int>|null}>  $lines
      * @return list<array<string, mixed>>
      */
     private function priceItems(array $lines): array
     {
-        $products = Product::findMany(array_column($lines, 'product_id'))->keyBy('id');
+        $products = Product::listed()
+            ->with(['optionGroups' => fn ($q) => $q->where('is_active', true), 'optionGroups.options' => fn ($q) => $q->where('is_active', true)])
+            ->findMany(array_column($lines, 'product_id'))->keyBy('id');
 
         return array_map(function (array $line, int $i) use ($products) {
             $product = $products[$line['product_id']] ?? null;
             if (! $product?->is_available) {
                 throw ValidationException::withMessages([
-                    "items.{$i}.product_id" => ($product->name ?? 'Menu ini').' sedang habis. Hapus dari keranjang dulu.',
+                    "items.{$i}.product_id" => ($product->name ?? 'Salah satu menu').' sedang tidak tersedia. Hapus dari keranjang dulu.',
                 ]);
             }
-            $temp = $line['temp'] ?? $product->temps[0] ?? null;
-            if ($temp !== null && ! in_array($temp, $product->temps, true)) {
-                throw ValidationException::withMessages(["items.{$i}.temp" => "{$product->name} tidak tersedia dalam pilihan itu."]);
-            }
-
-            $chosen = $line['addons'] ?? [];
-            $addons = array_values(array_filter($product->addons ?? [], fn ($a) => in_array($a['code'], $chosen, true)));
-            if (count($addons) !== count($chosen)) {
-                throw ValidationException::withMessages(["items.{$i}.addons" => "Tambahan untuk {$product->name} tidak tersedia."]);
-            }
+            $options = $this->chooseOptions($product, $line['options'] ?? [], $i);
 
             return [
                 'product_id' => $product->id,
                 'name' => $product->name,
-                // Harga satuan sudah termasuk tambahannya.
-                'price' => $product->price + array_sum(array_column($addons, 'price')),
-                'addons' => array_map(fn ($a) => ['name' => $a['name'], 'price' => $a['price']], $addons),
+                // Harga satuan sudah termasuk pilihannya.
+                'price' => $product->price + array_sum(array_column($options, 'price')),
                 'qty' => $line['qty'],
-                'temp' => $temp,
-                'sugar' => $product->has_sugar ? ($line['sugar'] ?? 'normal') : null,
+                'options' => $options,
             ];
         }, $lines, array_keys($lines));
+    }
+
+    /**
+     * Nama dan harga pilihan disalin ke pesanan, jadi mengubah master tidak mengubah pesanan lama.
+     *
+     * @param  list<int>  $chosen
+     * @return list<array{group: string, name: string, price: int}>
+     */
+    private function chooseOptions(Product $product, array $chosen, int $line): array
+    {
+        $fail = fn (string $message) => throw ValidationException::withMessages(["items.{$line}.options" => "{$product->name}: {$message}"]);
+        $result = [];
+        $known = 0;
+
+        foreach ($product->optionGroups as $group) {
+            $picked = $group->options->whereIn('id', $chosen);
+            $known += $picked->count();
+            if ($group->is_required && $picked->isEmpty() && $group->options->isNotEmpty()) {
+                $fail('pilih '.$group->name.' dulu.');
+            }
+            if ($picked->count() > $group->max_select) {
+                $fail("{$group->name} maksimal {$group->max_select} pilihan.");
+            }
+            foreach ($picked as $option) {
+                $result[] = ['group' => $group->name, 'name' => $option->name, 'price' => $option->price];
+            }
+        }
+        if ($known !== count($chosen)) {
+            $fail('ada pilihan yang sudah tidak tersedia. Hapus dari keranjang, lalu pilih lagi.');
+        }
+
+        return $result;
     }
 
     /** Potongan Rp1–99 membuat tiap nominal unik, jadi uang masuk bisa dicocokkan. */

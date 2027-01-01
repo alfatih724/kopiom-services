@@ -2,11 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Models\Category;
+use App\Models\Courier;
+use App\Models\OptionGroup;
 use App\Models\Order;
 use App\Models\PaymentNotification;
 use App\Models\Product;
+use App\Models\Subcategory;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\TestResponse;
@@ -33,15 +38,43 @@ class OrderFlowTest extends TestCase
             'kopiom.realtime.secret' => str_repeat('s', 32),
             'kopiom.store.accepting_orders' => true,
         ]);
+        foreach (['gosend' => 'GoSend', 'maxim' => 'Maxim'] as $code => $name) {
+            Courier::create(['code' => $code, 'name' => $name]);
+        }
         $this->coffee = $this->product('kopi', 18000);
     }
 
     private function product(string $slug, int $price, array $extra = []): Product
     {
         return Product::create([
-            'slug' => $slug, 'name' => ucfirst($slug), 'description' => '-', 'category' => 'Kopi', 'price' => $price,
-            'temps' => ['ice', 'hot'], 'visual' => ['vessel' => 'gelas', 'layers' => []], ...$extra,
+            'slug' => $slug, 'name' => ucfirst($slug), 'description' => '-', 'price' => $price, 'visual' => ['layers' => []],
+            'category_id' => Category::firstOrCreate(['name' => 'Cup'], ['vessel' => 'cup'])->id,
+            'subcategory_id' => Subcategory::firstOrCreate(['name' => 'Kopi'])->id,
+            ...$extra,
         ])->refresh();
+    }
+
+    /** @param array<string, int> $options nama => harga */
+    private function group(Product $product, string $name, array $options, bool $required = false, int $max = 1): OptionGroup
+    {
+        $group = OptionGroup::create(['name' => $name, 'is_required' => $required, 'max_select' => $max]);
+        foreach ($options as $option => $price) {
+            $group->options()->create(['name' => $option, 'price' => $price]);
+        }
+        $product->optionGroups()->attach($group);
+
+        return $group->load('options');
+    }
+
+    /** Token seolah halaman checkout sudah dibuka sepuluh detik. */
+    private function guardToken(int $age = 10): string
+    {
+        $now = now();
+        $this->travelTo($now->copy()->subSeconds($age));
+        $token = $this->getJson('/api/order-guard')->json('token');
+        $this->travelTo($now);
+
+        return $token;
     }
 
     private function place(array $override = []): TestResponse
@@ -50,7 +83,7 @@ class OrderFlowTest extends TestCase
         return $this->withoutMiddleware(ThrottleRequests::class)->postJson('/api/orders', [
             'customer_name' => 'Budi', 'customer_phone' => '081234567890',
             'fulfilment' => 'courier', 'courier_code' => 'gosend',
-            'items' => [['product_id' => $this->coffee->id, 'qty' => 2, 'temp' => 'ice', 'sugar' => 'less']],
+            'items' => [['product_id' => $this->coffee->id, 'qty' => 2]], 'guard_token' => $this->guardToken(),
             ...$override,
         ]);
     }
@@ -90,26 +123,33 @@ class OrderFlowTest extends TestCase
         $this->assertSame((string) $data['total'], Qris::parse($data['qris_payload'])->amount);
     }
 
-    public function test_addons_are_priced_from_the_menu(): void
+    public function test_options_are_priced_and_checked_against_the_menu(): void
     {
-        $latte = $this->product('latte', 16000, ['addons' => [
-            ['code' => 'extra_shot', 'name' => 'Extra shot', 'price' => 4000],
-            ['code' => 'oat_milk', 'name' => 'Ganti oat milk', 'price' => 2000],
-        ]]);
-        $item = fn (array $addons) => ['items' => [['product_id' => $latte->id, 'qty' => 2, 'addons' => $addons]]];
+        $latte = $this->product('latte', 16000);
+        $sugar = $this->group($latte, 'Level gula', ['Normal sugar' => 0, 'Less sugar' => 0], required: true)->options;
+        $extra = $this->group($latte, 'Tambahan', ['Extra shot' => 4000, 'Oat milk' => 2000, 'Krim' => 3000], max: 2)->options;
+        $foreign = $this->group($this->coffee, 'Lain', ['Gratis' => 0])->options[0];
+        $place = fn (...$ids) => $this->place(['items' => [['product_id' => $latte->id, 'qty' => 2, 'options' => $ids]]]);
 
-        $data = $this->place($item(['oat_milk', 'extra_shot']))->assertCreated()->json('data');
+        $data = $place($extra[0]->id, $sugar[1]->id, $extra[1]->id)->assertCreated()->json('data');
         $this->assertSame(44000, $data['subtotal']);
-        $this->assertSame(['Extra shot', 'Ganti oat milk'], array_column($data['items'][0]['addons'], 'name'));
+        $this->assertSame(['Less sugar', 'Extra shot', 'Oat milk'], array_column($data['items'][0]['options'], 'name'));
 
-        $this->place($item(['emas']))->assertJsonValidationErrors('items.0.addons');
-        $this->place($item(['extra_shot', 'extra_shot']))->assertUnprocessable();
+        $place($extra[0]->id)->assertJsonValidationErrors('items.0.options');                                  // gula wajib
+        $place($sugar[0]->id, $sugar[1]->id)->assertJsonValidationErrors('items.0.options');                   // gula hanya satu
+        $place($sugar[0]->id, ...$extra->pluck('id'))->assertJsonValidationErrors('items.0.options');          // tambahan maksimal dua
+        $place($sugar[0]->id, $foreign->id)->assertJsonValidationErrors('items.0.options');                    // milik menu lain
+        $extra[0]->update(['is_active' => false]);
+        $place($sugar[0]->id, $extra[0]->id)->assertJsonValidationErrors('items.0.options');                   // sudah dimatikan
+
+        $sugar[1]->delete();
+        $this->assertSame('Less sugar', Order::firstWhere('token', $data['token'])->items[0]->options[0]['name']);
     }
 
     public function test_open_orders_never_share_an_amount_and_a_full_queue_is_reported(): void
     {
         for ($i = 0; $i < 99; $i++) {
-            $this->place()->assertCreated();
+            $this->place(['customer_phone' => '0812000000'.str_pad((string) $i, 2, '0', STR_PAD_LEFT)])->assertCreated();
         }
         $this->assertSame(99, Order::distinct()->count('total'));
         $this->place()->assertStatus(503);
@@ -122,10 +162,12 @@ class OrderFlowTest extends TestCase
     public function test_invalid_orders_are_refused(): void
     {
         $soldOut = $this->product('habis', 10000, ['is_available' => false]);
-        $hotOnly = $this->product('tubruk', 10000, ['temps' => ['hot']]);
+        $hidden = $this->product('sembunyi', 10000, ['is_active' => false]);
+        Courier::create(['code' => 'tutup', 'name' => 'Tutup', 'is_active' => false]);
 
         $this->place(['items' => [['product_id' => $soldOut->id, 'qty' => 1]]])->assertJsonValidationErrors('items.0.product_id');
-        $this->place(['items' => [['product_id' => $hotOnly->id, 'qty' => 1, 'temp' => 'ice']]])->assertJsonValidationErrors('items.0.temp');
+        $this->place(['items' => [['product_id' => $hidden->id, 'qty' => 1]]])->assertJsonValidationErrors('items.0.product_id');
+        $this->place(['courier_code' => 'tutup'])->assertJsonValidationErrors('courier_code');
         $this->place(['items' => [['product_id' => 999, 'qty' => 1]]])->assertUnprocessable();
         $this->place(['items' => [['product_id' => $this->coffee->id, 'qty' => -3]]])->assertUnprocessable();
         $this->place(['items' => []])->assertUnprocessable();
@@ -253,6 +295,61 @@ class OrderFlowTest extends TestCase
         $user = User::factory()->create();
         $token = $this->postJson('/api/admin/login', ['email' => $user->email, 'password' => 'password'])->assertOk()->json('token');
         $this->withToken($token)->getJson('/api/admin/orders')->assertOk();
+    }
+
+    public function test_bots_are_stopped_before_an_order_exists(): void
+    {
+        $this->place(['website' => 'https://spam.test'])->assertUnprocessable();
+        $this->place(['guard_token' => null])->assertUnprocessable();
+        $this->place(['guard_token' => $this->guardToken().'x'])->assertUnprocessable();
+        $this->place(['guard_token' => $this->guardToken(1)])->assertUnprocessable();
+        $this->place(['guard_token' => $this->guardToken(7300)])->assertUnprocessable();
+        $this->assertSame(0, Order::count());
+
+        $token = $this->guardToken();
+        $this->place(['guard_token' => $token, 'items' => [['product_id' => 999, 'qty' => 1]]])->assertJsonValidationErrors('items.0.product_id');
+        $this->place(['guard_token' => $token])->assertCreated(); // kegagalan tadi tidak menghanguskan token
+        $this->place(['guard_token' => $token])->assertUnprocessable();
+    }
+
+    public function test_one_phone_cannot_pile_up_unpaid_orders(): void
+    {
+        foreach (['081234567890', '+6281234567890', '6281234567890'] as $phone) {
+            $last = $this->place(['customer_phone' => $phone])->assertCreated()->json('data.token');
+        }
+        $this->place()->assertTooManyRequests();
+        $this->place(['customer_phone' => '081299999999'])->assertCreated();
+        $this->postJson("/api/orders/{$last}/cancel")->assertOk();
+        $this->place()->assertCreated();
+    }
+
+    public function test_turnstile_is_checked_only_when_configured(): void
+    {
+        config(['kopiom.turnstile' => ['site_key' => 'situs', 'secret' => 'rahasia']]);
+        $this->getJson('/api/order-guard')->assertJsonPath('turnstile_site_key', 'situs');
+        Http::swap(new Factory);
+        Http::fake(['challenges.cloudflare.com/*' => Http::sequence()->push(['success' => false])->push(['success' => true])->push('', 500), '*' => Http::response()]);
+
+        $this->place(['turnstile_token' => 'a'])->assertUnprocessable();
+        $this->place(['turnstile_token' => 'b'])->assertCreated();
+        $this->place(['turnstile_token' => 'c'])->assertCreated(); // Cloudflare sedang gangguan
+    }
+
+    public function test_production_without_a_store_qris_explains_itself(): void
+    {
+        $this->app['env'] = 'production';
+        $this->place()->assertStatus(503)->assertJsonPath('message', 'Pembayaran online Kopi Om belum siap. Pesan dulu lewat WhatsApp, ya.');
+        $this->assertSame(0, Order::count());
+    }
+
+    public function test_login_limit_survives_a_changing_ip(): void
+    {
+        $codes = [];
+        for ($i = 0; $i < 11; $i++) {
+            $codes[] = $this->withServerVariables(['REMOTE_ADDR' => "8.8.8.{$i}"])
+                ->postJson('/api/admin/login', ['email' => 'pemilik@kopiom.test', 'password' => 'salah'])->status();
+        }
+        $this->assertSame([...array_fill(0, 10, 422), 429], $codes);
     }
 
     public function test_login_is_rate_limited(): void

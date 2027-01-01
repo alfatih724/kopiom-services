@@ -1,7 +1,7 @@
 # Arsitektur
 
 ```
-Browser ──/api──────► Laravel (8000) ──► database
+Browser ──/api──────► Laravel (8000) ──► Postgres
    ▲                      │
    │                      │ event bertanda tangan saat status berubah
    └──/stream (SSE)── Go (8090) ◄──┘
@@ -57,7 +57,7 @@ Pelanggan. `{token}` adalah 40 karakter acak; siapa pun yang memegangnya bisa me
 
 | Metode | Alamat | Kegunaan | Batas per menit |
 | --- | --- | --- | --- |
-| GET | `/api/store` | Info toko, daftar kurir, menu | 120 |
+| GET | `/api/store` | Info toko, kurir, kategori, sub item, menu | 120 |
 | POST | `/api/orders` | Membuat pesanan | 20 |
 | GET | `/api/orders/{token}` | Melihat pesanan | 120 |
 | POST | `/api/orders/{token}/claim-paid` | "Saya sudah bayar" | 20 |
@@ -66,14 +66,23 @@ Pelanggan. `{token}` adalah 40 karakter acak; siapa pun yang memegangnya bisa me
 
 Kasir, dengan `Authorization: Bearer <token>` dari login. Token berlaku 16 jam.
 
-| Metode | Alamat | Kegunaan |
-| --- | --- | --- |
-| POST | `/api/admin/login` | Masuk (5 percobaan per menit) |
-| POST | `/api/admin/logout` | Keluar |
-| GET | `/api/admin/orders` | Pesanan aktif, 20 terakhir selesai, uang tak cocok |
-| POST | `/api/admin/orders/{id}/status` | Mengubah status |
-| POST | `/api/admin/payments/{id}/resolve` | Menandai uang tak cocok sudah ditangani |
-| PATCH | `/api/admin/products/{id}` | Mengubah harga atau stok |
+| Metode | Alamat | Kegunaan | Peran |
+| --- | --- | --- | --- |
+| POST | `/api/admin/login`, `/logout` | Masuk (5 percobaan per menit) dan keluar | |
+| GET | `/api/admin/me` | Akun yang sedang masuk | Semua |
+| PUT | `/api/admin/password` | Ganti kata sandi sendiri | Semua |
+| GET | `/api/admin/orders` | Pesanan aktif, 20 terakhir selesai, uang tak cocok | Semua |
+| POST | `/api/admin/orders/{id}/status` | Mengubah status | Semua |
+| POST | `/api/admin/orders/{id}/notified` | Mencatat pelanggan sudah dikabari | Semua |
+| POST | `/api/admin/payments/{id}/resolve` | Uang tak cocok sudah ditangani | Semua |
+| GET | `/api/admin/catalog` | Semua master | Semua |
+| PATCH | `/api/admin/products/{id}/stock` | Tersedia atau habis | Semua |
+| POST, PUT, DELETE | `/api/admin/products`, `/option-groups` | Produk dan sub item | Pemilik |
+| POST, PUT, DELETE | `/api/admin/categories`, `/subcategories`, `/couriers` | Master sederhana | Pemilik |
+| PUT | `/api/admin/reorder/{type}` | Urutan tampil | Pemilik |
+| GET | `/api/admin/history` | Penjualan dan riwayat | Pemilik |
+| GET, PUT | `/api/admin/settings`, `/settings/qris` | Toko dan QRIS | Pemilik |
+| GET, POST, PUT | `/api/admin/users` | Akun | Pemilik |
 
 Contoh membuat pesanan:
 
@@ -84,23 +93,51 @@ Contoh membuat pesanan:
   "fulfilment": "courier",
   "courier_code": "gosend",
   "note": null,
-  "items": [{ "product_id": 1, "qty": 2, "addons": ["extra_shot", "oat_milk"] }]
+  "items": [{ "product_id": 1, "qty": 2, "options": [1, 4, 7] }]
 }
 ```
 
 Layanan Go: `GET /stream?ticket=...` untuk browser, `POST /internal/events` khusus Laravel, dan `GET /healthz`. Tiket dibuat Laravel, hanya berlaku untuk satu channel, dan habis dalam 6 jam.
 
+## Penjagaan bot di order
+
+`OrderGuard` memeriksa sebelum pesanan dibuat:
+
+| Pemeriksaan | Aturan |
+| --- | --- |
+| Kolom jebakan `website` | Harus kosong; tidak terlihat oleh manusia |
+| `guard_token` dari `GET /api/order-guard` | Bertanda tangan, sekali pakai, berumur 3 detik sampai 2 jam |
+| Pesanan belum dibayar | Maksimal 3 per nomor HP |
+| `turnstile_token` | Hanya bila kunci Turnstile diisi. Kalau Cloudflare tidak bisa dihubungi, pesanan tetap diterima |
+
+Batas per alamat IP sengaja longgar (20 permintaan per menit), karena pelanggan seluler sering berbagi satu IP. Login dibatasi per akun dan per IP.
+
+## Cache
+
+| Isi | Cara |
+| --- | --- |
+| Menu di server | JSON jadi, 10 menit, langsung dibuang oleh `FlushStoreCache` setiap ada perubahan dari admin |
+| Menu di browser | `ETag`: kalau belum berubah, dijawab 304 tanpa isi. Salinan terakhir juga langsung tampil saat situs dibuka lagi |
+| JS, CSS, huruf | Satu tahun, karena nama filenya berisi hash |
+| Logo dan foto `/brand` | Tujuh hari. Kalau mengganti gambar, pakai nama file baru |
+| Pesanan dan admin | Tidak pernah disimpan |
+
 ## Database
 
-Lokal memakai SQLite (`backend/database/database.sqlite`).
+Postgres 17. Tes berjalan di SQLite supaya cepat, dan bisa dijalankan di Postgres dengan `DB_CONNECTION=pgsql DB_DATABASE=kopiom_test npm run artisan test`.
 
 | Tabel | Isi |
 | --- | --- |
-| `products` | Menu, harga, stok, tambahan (`addons`), tampilan cup (`visual`) |
-| `orders` | Pesanan, nominal unik, status, kode ambil, data kurir, `tracking_url` |
-| `order_items` | Isi pesanan; `price` sudah termasuk tambahan |
+| `categories`, `subcategories` | Kemasan dan pengelompokan menu; `vessel` menentukan bentuk 3D |
+| `products` | Menu, harga, stok, tampilan cup (`visual`) |
+| `option_groups`, `options` | Sub item dan pilihannya |
+| `option_group_product` | Sub item yang dipakai tiap menu |
+| `couriers` | Pilihan kurir |
+| `settings` | Pengaturan toko dan QRIS; menang atas nilai di `.env` |
+| `orders` | Pesanan, nominal unik, status, kode ambil, data kurir, `tracking_url`, `wa_notified_status` |
+| `order_items` | Isi pesanan; `price` sudah termasuk pilihan, dan `options` salinan nama serta harganya |
 | `payment_notifications` | Uang masuk dari webhook |
-| `users` | Akun kasir |
+| `users` | Akun dengan peran `owner` atau `cashier` |
 
 ## Susunan kode
 
@@ -108,21 +145,25 @@ Lokal memakai SQLite (`backend/database/database.sqlite`).
 
 | Lokasi | Isi |
 | --- | --- |
-| `config/kopiom.php` | Info toko, daftar kurir, batas waktu |
+| `app/Http/Controllers/Admin/` | Halaman admin |
+| `app/Services/StoreSettings.php` | Pengaturan toko |
+| `config/kopiom.php` | Nilai awal pengaturan, zona waktu |
 | `app/Services/OrderService.php` | Aturan pesanan dan pencocokan uang |
 | `app/Services/QrisService.php` | Pembuatan QRIS |
 | `app/Services/Realtime.php` | Tiket dan event ke Go |
 | `routes/console.php` | `qris:check` dan `orders:expire` (tiap menit) |
-| `database/seeders/DatabaseSeeder.php` | Menu, harga, dan tampilan cup |
+| `database/seeders/DatabaseSeeder.php` | Isi awal master, hanya saat masih kosong |
 
 **Frontend** (`frontend/src`, repo [kopiom-apps](https://github.com/alfatih724/kopiom-apps))
 
 | Lokasi | Isi |
 | --- | --- |
-| `pages/` | Beranda, menu, checkout, pesanan, kasir |
+| `pages/` | Beranda, menu, checkout, pesanan |
+| `admin/` | Halaman admin |
 | `three/liquid.ts` | Isi cup: lapisan, campuran, dan lelehan sirup |
 | `three/Drink.tsx` | Cup, botol, logo, es, topping |
-| `three/Stage.tsx` | Cahaya dan gerak cup |
+| `three/Stage.tsx` | Three-point lighting, ruang studio yang dipantulkan cup, dan gerak cup |
+| `three/occlusion.ts` | Ambient occlusion yang dihitung di material |
 | `lib/slots.ts` | Menentukan di mana cup 3D berdiri |
 | `components/OrderStory.tsx` | Animasi 2D alur pemesanan |
 | `lib/store.ts` | Keranjang, tersimpan di perangkat pelanggan |
@@ -131,3 +172,10 @@ Lokal memakai SQLite (`backend/database/database.sqlite`).
 Halaman menaruh `<CupSlot>` di tata letak biasa, lalu satu kanvas 3D membawa cup ke slot yang paling dekat ke tengah layar. Perangkat tanpa WebGL mendapat gambar cup datar. Pengguna yang mengaktifkan "kurangi gerakan" tidak mendapat animasi otomatis.
 
 Warna merek: marun `#280b0b` dan krem `#f8dfb3`. Huruf: Archivo.
+
+### Cahaya dan material 3D
+
+- **Cahaya utama** hangat dari kanan depan, **pengisi** lembut dari kiri, **tepi** dari belakang.
+- **Pantulan** berasal dari ruang studio buatan yang dindingnya mengikuti warna latar minuman, dirender ulang hanya saat minuman diganti. Kekuatannya diatur lewat `environmentIntensity`; `envMapIntensity` pada material tidak berpengaruh untuk pantulan dari scene.
+- **Ambient occlusion** dihitung dari bentuk objek, bukan satu layar penuh (SSAO), supaya ringan di HP dan tetap bekerja di kanvas transparan.
+- **Metalness** hanya dipakai logo emas (0.5). Plastik, es, kopi, dan susu bukan logam, jadi nilainya 0; bedanya ada di roughness.

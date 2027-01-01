@@ -18,8 +18,8 @@ class OrderController extends Controller
 {
     public function index(Realtime $realtime): array
     {
-        $active = Order::with('items')->whereIn('status', OrderStatus::active())->oldest()->get();
-        $done = Order::with('items')->whereNotIn('status', OrderStatus::active())->latest('updated_at')->limit(20)->get();
+        $active = Order::with('items', 'courier')->whereIn('status', OrderStatus::active())->oldest()->get();
+        $done = Order::with('items', 'courier')->whereNotIn('status', OrderStatus::active())->latest('updated_at')->limit(20)->get();
 
         return [
             'active' => AdminOrderResource::collection($active->reject->isPaymentOverdue()->values()),
@@ -48,10 +48,21 @@ class OrderController extends Controller
         }
         if ($to === OrderStatus::PendingPayment) {
             // Klaim bayar ditolak: beri waktu baru untuk mencoba lagi.
-            $extra['expires_at'] = now()->addMinutes(config('kopiom.order.payment_minutes'));
+            $extra['expires_at'] = $orders->paymentDeadline();
         }
 
         return new AdminOrderResource($orders->transition($order, $to, $extra));
+    }
+
+    /** Kasir sudah membuka WhatsApp untuk mengabari pelanggan soal status ini. */
+    public function markNotified(Request $request, int $id, Realtime $realtime): Response
+    {
+        $data = $request->validate(['status' => ['required', Rule::enum(OrderStatus::class)]]);
+        $order = Order::findOrFail($id);
+        $order->update(['wa_notified_status' => $data['status']]);
+        $realtime->orderChanged($order);
+
+        return response()->noContent();
     }
 
     public function resolvePayment(int $id): Response

@@ -24,11 +24,11 @@ Artisan::command('qris:check', function (QrisService $qris) {
         return 1;
     }
     if ($qris->isDemo()) {
-        $this->warn('QRIS_STATIC kosong: memakai QRIS demo yang tidak bisa dibayar.');
+        $this->warn('QRIS toko belum diisi: memakai QRIS demo yang tidak bisa dibayar.');
     }
     $this->table(['Merchant', 'Kota', 'NMID', 'Jenis'], [[
         $merchant->merchantName, $merchant->merchantCity, $merchant->nmid() ?? '-', $merchant->isStatic() ? 'statis' : 'dinamis',
     ]]);
 
     return 0;
-})->purpose('Periksa QRIS statis di .env dan tampilkan pemiliknya');
+})->purpose('Periksa QRIS statis toko dan tampilkan pemiliknya');
